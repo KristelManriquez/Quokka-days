@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mis 88 días</title>
+<meta name="description" content="Contador de días de trabajo específico para la segunda Working Holiday Visa en Australia.">
+<link rel="icon" href="assets/quokka.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<svg class="land" viewBox="0 0 800 200" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+  <path d="M0 110 Q180 60 380 100 T800 85 V200 H0Z" fill="var(--hill-a)"/>
+  <path d="M0 150 Q240 105 470 140 T800 128 V200 H0Z" fill="var(--hill-b)"/>
+</svg>
+
+<main class="wrap">
+  <div class="topbar">
+    <h1 id="t">Días de trabajo para la 2ª visa</h1>
+    <div class="account" id="account" hidden>
+      <span id="who"></span>
+      <button class="ghost small" type="button" id="logout">Salir</button>
+    </div>
+  </div>
+
+  <div class="coach">
+    <img class="quokka" id="quokka" src="assets/quokka.svg" alt="Un quokka sonriendo" width="160" height="200">
+    <button type="button" class="bubble" id="bubble" aria-label="Ver otra frase">
+      <small>Tu quokka dice</small>
+      <p class="cheer" id="cheer" aria-live="polite">Cruzaste un océano para estar aquí. Unas semanas de campo no te van a detener.</p>
+      <p class="note" id="note" hidden></p>
+    </button>
+  </div>
+
+  <!-- Acceso -->
+  <section class="auth card" id="authView" hidden aria-labelledby="authTitle">
+    <h2 id="authTitle">Lleva la cuenta de tus 88 días</h2>
+    <p>Registra cada semana de trabajo y mira cuánto te falta para la segunda Working Holiday Visa. Tus datos son privados: solo tú los ves.</p>
+    <div class="banner" id="setupBanner" hidden>Esta copia aún no está conectada a Supabase. Completa <code>js/config.js</code> para activar las cuentas, o pruébala en modo demo.</div>
+    <form id="loginForm" autocomplete="on">
+      <label for="email">Tu email<input id="email" type="email" required placeholder="nombre@correo.com" autocomplete="email"></label>
+      <div class="actions"><button class="primary" type="submit" id="loginBtn">Enviarme un enlace de acceso</button></div>
+      <div class="msg" id="loginMsg" role="status"></div>
+    </form>
+    <div class="divider">o</div>
+    <div class="actions"><button class="ghost" type="button" id="demoBtn">Probar sin cuenta (modo demo)</button></div>
+  </section>
+
+  <!-- App -->
+  <div id="appView" hidden style="display:contents">
+    <section class="hero card" aria-labelledby="t">
+      <div class="count"><span class="big tnum" id="total">0</span><span class="of">de 88 días</span></div>
+      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="88" aria-valuenow="0" id="bar"><i id="fill" style="width:0%"></i></div>
+      <div class="ticks tnum"><span>0</span><span>44</span><span>88</span></div>
+      <div class="stats">
+        <div class="stat left"><b class="tnum" id="left">88</b><span>días por hacer</span></div>
+        <div class="stat wk"><b class="tnum" id="weeksLeft">12 + 4</b><span id="weeksLbl">semanas completas + días</span></div>
+        <div class="stat"><b class="tnum" id="hours">0</b><span>horas registradas</span></div>
+      </div>
+      <div class="done" id="done" hidden>¡Llegaste a los 88 días! Revisa que tus payslips cubran cada semana antes de aplicar.</div>
+    </section>
+
+    <form class="card" id="weekForm" autocomplete="off">
+      <h2 id="formTitle">Registrar una semana</h2>
+      <div class="row">
+        <label for="wStart">Lunes de esa semana<input id="wStart" type="date" required></label>
+        <label for="wHours">Horas trabajadas<input id="wHours" type="number" min="0" max="100" step="0.25" inputmode="decimal" required></label>
+        <label for="wDays">Días trabajados<input id="wDays" type="number" min="0" max="7" step="1" inputmode="numeric" value="5" required></label>
+      </div>
+      <label for="wNote">Empleador o nota (opcional)<input id="wNote" type="text" maxlength="80" placeholder="Ej. granja, ciudad"></label>
+      <div class="preview" id="preview">Ingresa horas y días para ver cuánto cuenta.</div>
+      <div class="actions">
+        <button class="primary" type="submit" id="save">Guardar semana</button>
+        <button class="ghost" type="button" id="cancel" hidden>Cancelar edición</button>
+      </div>
+      <div class="msg" id="msg" role="status"></div>
+    </form>
+
+    <section class="log" aria-labelledby="lt">
+      <h2 id="lt">Semanas registradas</h2>
+      <div class="log" id="list"><div class="empty">Cargando…</div></div>
+    </section>
+  </div>
+
+  <section class="rule card">
+    <p><strong>Cómo se cuenta aquí:</strong> una semana de 35 horas o más cuenta como 7 días (incluye el fin de semana). Si trabajaste menos, solo cuentan los días que trabajaste.</p>
+    <p>Inmigración permite contar el fin de semana cuando el trabajo equivale a jornada completa según el estándar de tu industria. Guarda tus payslips de cada semana como respaldo. Esta app es una ayuda personal y no reemplaza la información oficial de immi.homeaffairs.gov.au.</p>
+  </section>
+
+  <footer>Hecho con cariño para quienes hacen sus 88 días en Australia.</footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="js/config.js"></script>
+<script src="js/phrases.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

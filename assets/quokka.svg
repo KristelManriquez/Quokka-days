@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 200" role="img" aria-label="Quokka sonriendo">
+  <defs>
+    <filter id="fluff" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="2" seed="4" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="3"/></filter>
+    <radialGradient id="gHead" cx="50%" cy="68%" r="60%">
+      <stop offset="0" stop-color="#C8B49B"/><stop offset=".55" stop-color="#8F8070"/><stop offset="1" stop-color="#625548"/>
+    </radialGradient>
+    <radialGradient id="gBody" cx="50%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#C8B49B"/><stop offset=".5" stop-color="#8F8070"/><stop offset="1" stop-color="#625548"/>
+    </radialGradient>
+  </defs>
+  <g filter="url(#fluff)">
+    <path d="M80 96 C112 96 126 132 124 166 C123 186 116 200 116 200 H44 C44 200 37 186 36 166 C34 132 48 96 80 96Z" fill="url(#gBody)"/>
+    <ellipse cx="52" cy="24" rx="14" ry="15" fill="#8F8070"/><ellipse cx="108" cy="24" rx="14" ry="15" fill="#8F8070"/>
+    <ellipse cx="53" cy="26" rx="8" ry="9.5" fill="#5C4A3E"/><ellipse cx="107" cy="26" rx="8" ry="9.5" fill="#5C4A3E"/>
+    <path d="M80 16 C104 16 117 30 119 47 C122 60 133 72 128 88 C122 104 101 112 80 112 C59 112 38 104 32 88 C27 72 38 60 41 47 C43 30 56 16 80 16Z" fill="url(#gHead)"/>
+    <path d="M62 128 C55 142 55 158 61 168 C65 174 73 172 73 164 C72 152 71 140 71 130Z" fill="#8F8070" stroke="#625548" stroke-width="1.5"/>
+    <path d="M98 128 C105 142 105 158 99 168 C95 174 87 172 87 164 C88 152 89 140 89 130Z" fill="#8F8070" stroke="#625548" stroke-width="1.5"/>
+  </g>
+  <ellipse cx="80" cy="88" rx="38" ry="18" fill="#C8B49B" opacity=".55" filter="url(#soft)"/>
+  <ellipse cx="80" cy="142" rx="20" ry="28" fill="#C8B49B" opacity=".35" filter="url(#soft)"/>
+  <ellipse cx="80" cy="34" rx="22" ry="12" fill="#625548" opacity=".45" filter="url(#soft)"/>
+  <ellipse cx="66" cy="170" rx="7.5" ry="6" fill="#3A2E27"/><ellipse cx="94" cy="170" rx="7.5" ry="6" fill="#3A2E27"/>
+  <ellipse cx="65" cy="54" rx="4.6" ry="5" fill="#141C2A"/><circle cx="66.6" cy="52.4" r="1.5" fill="#fff" opacity=".85"/>
+  <ellipse cx="95" cy="54" rx="4.6" ry="5" fill="#141C2A"/><circle cx="96.6" cy="52.4" r="1.5" fill="#fff" opacity=".85"/>
+  <path d="M71 64 C71 59 89 59 89 64 C89 71 84 75 80 75 C76 75 71 71 71 64Z" fill="#141010"/>
+  <ellipse cx="76.5" cy="62.5" rx="3" ry="1.6" fill="#fff" opacity=".35"/>
+  <path d="M80 75 V79" stroke="#141010" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+  <path d="M70 78 Q75 84 80 79 Q85 84 90 78" stroke="#141010" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+  <path d="M77 81.5 Q80 85.5 83 81.5 Q80 83 77 81.5Z" fill="#D9543E" opacity=".8"/>
+</svg>
