@@ -1,15 +1,17 @@
-# Mis 88 días
+# Quokka Days
 
-A small web app that helps Working Holiday Makers in Australia track the **88 days of specified work** needed for a second-year visa (subclass 417/462). It is written in Spanish for the Latin American backpacker community, with a smiling quokka that keeps people motivated along the way.
+A web app that helps Working Holiday Makers in Australia track the **88 days of specified work** needed for a second-year visa (subclass 417/462). You log each shift, the app works out paid hours after unpaid breaks, and a smiling quokka keeps you motivated along the way.
 
-> *Resumen en español:* una app para llevar la cuenta de los 88 días de trabajo específico para la segunda Working Holiday Visa. Cada persona crea su cuenta con su email, registra sus semanas y ve cuánto le falta. Sus datos son privados.
+The interface is in Spanish for the Latin American backpacker community. The code, database and documentation are in English.
 
 ## Features
 
-- **Week-based counting rule.** A week of 35 hours or more counts as 7 days (weekends included). A shorter week counts only the days actually worked.
-- **Clear progress.** Days done, days left (shown as full weeks plus extra days), total hours, and a progress bar.
-- **Private accounts.** Passwordless sign-in with an email link (Supabase Auth). Row Level Security makes sure each person can only read and change their own weeks.
-- **Quokka coach.** 30 rotating motivational messages for migrants, plus a progress note that changes as you advance.
+- **Day-by-day logging.** Open any week, tap a day and enter your start time, finish time and whether you took the 30-minute unpaid break. Shifts that run past midnight are supported.
+- **Paid hours, like your payslip.** Unpaid breaks are subtracted automatically. The break is pre-ticked for shifts of 5 hours or more and can be changed.
+- **Week-based counting rule.** A week with 35+ paid hours counts as 7 days (weekends included). A shorter week counts only the days worked.
+- **Clear progress.** Days done, days left (as full weeks plus extra days), total paid hours and a progress bar.
+- **Private accounts.** Passwordless sign-in with an email link (Supabase Auth). Row Level Security ensures each person can only read and change their own shifts.
+- **Quokka coach.** 30 rotating motivational messages for migrants, plus a progress note that changes as you go.
 - **Demo mode.** Try it without an account. Data stays in the browser.
 - **Responsive, light and dark mode, reduced-motion friendly.**
 
@@ -17,53 +19,71 @@ A small web app that helps Working Holiday Makers in Australia track the **88 da
 
 | Layer | Choice |
 |---|---|
-| Front end | Plain HTML, CSS and JavaScript (no build step) |
+| Front end | Plain HTML, CSS and JavaScript, no build step |
 | Back end | [Supabase](https://supabase.com): PostgreSQL + Auth |
-| Security | Row Level Security policies in `supabase/schema.sql` |
+| Security | Row Level Security policies (`supabase/schema.sql`) |
+| Tests | Node's built-in test runner (`node:test`), no dependencies |
 | Hosting | GitHub Pages |
 
-### Data model
-
-`public.weeks` holds one row per person per week (`unique (user_id, week_start)`). `credited_days` is a **generated column**, so the counting rule lives in the database as well as in the UI. A check constraint makes `week_start` always a Monday. The `my_progress` view (`security_invoker`) returns each person's totals under the same RLS rules.
+## Data model
 
 ```
-weeks
-├── id             uuid  PK
-├── user_id        uuid  → auth.users (defaults to auth.uid())
-├── week_start     date  (Monday)
-├── hours          numeric(5,2)  0–100
-├── days_worked    smallint      0–7
-├── note           text  ≤ 80 chars
-├── credited_days  smallint  GENERATED (hours ≥ 35 → 7, else days_worked)
-├── created_at / updated_at
+shifts
+├── id                    uuid  PK
+├── user_id               uuid  → auth.users (defaults to auth.uid())
+├── work_date             date  unique per user
+├── start_time            time
+├── end_time              time  (≤ start_time means it ends the next day)
+├── unpaid_break_minutes  smallint 0–120
+├── paid_minutes          integer GENERATED (shift length − break)
+└── created_at / updated_at
 ```
+
+Two views sit on top of the table, both with `security_invoker = true` so they follow the same RLS rules:
+
+- `weekly_progress`: paid hours, days worked and credited days per Monday-to-Sunday week.
+- `user_progress`: total credited days, days left and paid hours per person.
+
+The same counting logic lives in `js/core.js` as pure functions, covered by unit tests.
 
 ## Project structure
 
 ```
-index.html            App shell
-css/styles.css        Styles (design tokens, light/dark)
-js/config.js          Supabase URL + anon key (empty = demo mode)
-js/phrases.js         Quokka's motivational messages
-js/app.js             Auth, data access, counting logic, UI
-assets/quokka.svg     Quokka illustration
-supabase/schema.sql   Tables, constraints, RLS policies, view
+index.html              App shell (Spanish UI text)
+css/styles.css          Styles and design tokens (light and dark)
+js/core.js              Pure counting logic (browser + Node)
+js/app.js               UI, auth and data access
+js/strings.es.js        User-facing text, Spanish
+js/messages.es.js       Quokka's motivational messages, Spanish
+js/config.js            Supabase URL + anon key (empty = demo mode)
+assets/quokka.jpg       Quokka photo (coach avatar)
+assets/quokka.svg       Quokka illustration (favicon)
+supabase/schema.sql     Table, constraints, RLS policies and views
+tests/core.test.js      Unit tests for the counting logic
 ```
 
-## Run it yourself
+## Run it locally
 
-1. **Create a Supabase project** (free tier) at supabase.com.
-2. **Create the database.** Open *SQL Editor → New query*, paste `supabase/schema.sql` and click *Run*.
-3. **Configure email sign-in.** In *Authentication → URL Configuration*, set *Site URL* to where the app will live (for example `https://<your-user>.github.io/mis-88-dias/`). Add `http://localhost:8000` to *Redirect URLs* for local testing.
-4. **Connect the front end.** Copy *Project URL* and the *anon public* key from *Project Settings → API* into `js/config.js`. The anon key is meant to be public. RLS is what protects the data.
-5. **Run locally:** `python3 -m http.server 8000` and open http://localhost:8000.
-6. **Deploy:** push to GitHub, then *Settings → Pages → Deploy from branch → main / root*.
+```bash
+npm test     # run the unit tests (Node 18+)
+npm start    # serve at http://localhost:8000
+```
 
-> Supabase's built-in email service is rate-limited and meant for testing. For real users, add an SMTP provider (for example Resend or Brevo) in *Authentication → Emails → SMTP Settings*.
+Without Supabase settings the app opens in demo mode.
+
+## Connect Supabase
+
+1. Create a free project at supabase.com.
+2. Open **SQL Editor → New query**, paste `supabase/schema.sql` and click **Run**.
+3. In **Authentication → URL Configuration**, set **Site URL** to where the app will live (for example `https://<your-user>.github.io/quokka-days/`) and add `http://localhost:8000` to **Redirect URLs**.
+4. Copy **Project URL** and the **anon public** key from **Project Settings → API** into `js/config.js`. The anon key is meant to be public; RLS is what protects the data.
+5. Deploy with GitHub Pages: **Settings → Pages → Deploy from branch → main / root**.
+
+> Supabase's built-in email service is rate-limited and meant for testing. For real users, add an SMTP provider (for example Resend or Brevo) in **Authentication → Emails → SMTP Settings**.
 
 ## Disclaimer
 
-This is a personal planning tool, not immigration advice. Always check the official requirements at [immi.homeaffairs.gov.au](https://immi.homeaffairs.gov.au) and keep your payslips for every week you claim.
+This is a personal planning tool, not immigration advice. Check the official requirements at [immi.homeaffairs.gov.au](https://immi.homeaffairs.gov.au) and keep your payslips for every week you claim.
 
 ## License
 

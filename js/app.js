@@ -1,264 +1,520 @@
-// Mis 88 días — lógica de la app
+/**
+ * Quokka Days — UI and data access.
+ * Depends on: window.QuokkaCore (core.js), window.STRINGS, window.MESSAGES, window.APP_CONFIG,
+ * and the Supabase UMD build (window.supabase) when configured.
+ */
 (function () {
   "use strict";
 
-  var TARGET = 88, THRESHOLD = 35;
-  var MES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
-  var $ = function (id) { return document.getElementById(id); };
+  const core = window.QuokkaCore;
+  const { RULES } = core;
+  const t = window.STRINGS;
+  const MESSAGES = window.MESSAGES || [];
+  const MESSAGE_INTERVAL_MS = 15000;
+  const $ = (id) => document.getElementById(id);
 
-  // ---------- Reglas de conteo ----------
-  function credit(hours, days) {
-    return hours >= THRESHOLD ? 7 : Math.max(0, Math.min(7, Math.round(days)));
+  // ---------- Formatting ----------
+
+  const formatNumber = (n) => (Math.round(n * 100) / 100).toString().replace(".", ",");
+
+  function formatDay(date) {
+    return `${date.getDate()} ${t.months[date.getMonth()]}`;
   }
 
-  // ---------- Fechas ----------
-  function parseDate(s) { var p = s.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
-  function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
-  function mondayOf(d) { var x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
-  function fmt(d) { return d.getDate() + " " + MES[d.getMonth()]; }
-  function range(s) {
-    var a = parseDate(s), b = new Date(a); b.setDate(a.getDate() + 6);
-    return fmt(a) + " – " + fmt(b) + (b.getFullYear() !== new Date().getFullYear() ? " " + b.getFullYear() : "");
+  function formatWeekRange(weekStart) {
+    const start = core.parseISODate(weekStart);
+    const end = core.parseISODate(core.addDays(weekStart, 6));
+    const year = end.getFullYear() !== new Date().getFullYear() ? ` ${end.getFullYear()}` : "";
+    return `${formatDay(start)} – ${formatDay(end)}${year}`;
   }
-  function num(x) { return (Math.round(x * 100) / 100).toString().replace(".", ","); }
 
-  // ---------- Almacenamiento ----------
-  // Ambos guardan semanas con la forma {id, week_start, hours, days_worked, note}.
-  function SupabaseStore(client) {
+  function formatDuration(minutes) {
+    return t.duration(Math.floor(minutes / 60), Math.round(minutes % 60));
+  }
+
+  // ---------- Data stores ----------
+  // Both stores expose the same interface and work with shifts shaped as
+  // { id, workDate, startTime, endTime, breakMinutes }.
+
+  function createSupabaseStore(client) {
+    const fromRow = (row) => ({
+      id: row.id,
+      workDate: row.work_date,
+      startTime: row.start_time.slice(0, 5),
+      endTime: row.end_time.slice(0, 5),
+      breakMinutes: row.unpaid_break_minutes,
+    });
+    const toRow = (shift) => ({
+      work_date: shift.workDate,
+      start_time: shift.startTime,
+      end_time: shift.endTime,
+      unpaid_break_minutes: shift.breakMinutes,
+    });
+
     return {
       kind: "supabase",
-      list: async function () {
-        var r = await client.from("weeks").select("id, week_start, hours, days_worked, note").order("week_start", { ascending: false });
-        if (r.error) throw r.error;
-        return r.data.map(function (w) { return { id: w.id, week_start: w.week_start, hours: Number(w.hours), days_worked: w.days_worked, note: w.note || "" }; });
+      async list() {
+        const { data, error } = await client
+          .from("shifts")
+          .select("id, work_date, start_time, end_time, unpaid_break_minutes")
+          .order("work_date", { ascending: false });
+        if (error) throw error;
+        return data.map(fromRow);
       },
-      save: async function (w) {
-        var body = { week_start: w.week_start, hours: w.hours, days_worked: w.days_worked, note: w.note || null };
-        var r = w.id ? await client.from("weeks").update(body).eq("id", w.id) : await client.from("weeks").insert(body);
-        if (r.error) throw r.error;
+      async save(shift) {
+        const query = shift.id
+          ? client.from("shifts").update(toRow(shift)).eq("id", shift.id)
+          : client.from("shifts").insert(toRow(shift));
+        const { error } = await query;
+        if (error) throw error;
       },
-      remove: async function (id) {
-        var r = await client.from("weeks").delete().eq("id", id);
-        if (r.error) throw r.error;
-      }
+      async remove(id) {
+        const { error } = await client.from("shifts").delete().eq("id", id);
+        if (error) throw error;
+      },
     };
   }
 
-  function LocalStore() {
-    var KEY = "mis88dias.demo.weeks";
-    function read() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return memory; } }
-    function write(a) { memory = a; try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {} }
-    var memory = [];
+  function createLocalStore() {
+    const STORAGE_KEY = "quokka-days.demo.shifts";
+    let memory = [];
+    const read = () => {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch { return memory; }
+    };
+    const write = (shifts) => {
+      memory = shifts;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(shifts)); } catch { /* storage unavailable */ }
+    };
+
     return {
       kind: "demo",
-      list: async function () { return read().slice().sort(function (a, b) { return a.week_start < b.week_start ? 1 : -1; }); },
-      save: async function (w) {
-        var a = read();
-        if (a.some(function (x) { return x.week_start === w.week_start && x.id !== w.id; })) { var e = new Error("dup"); e.code = "23505"; throw e; }
-        if (w.id) a = a.map(function (x) { return x.id === w.id ? w : x; });
-        else { w.id = "d" + Date.now(); a.push(w); }
-        write(a);
+      async list() {
+        return read().sort((a, b) => (a.workDate < b.workDate ? 1 : -1));
       },
-      remove: async function (id) { write(read().filter(function (x) { return x.id !== id; })); }
+      async save(shift) {
+        let shifts = read();
+        if (shifts.some((s) => s.workDate === shift.workDate && s.id !== shift.id)) {
+          throw Object.assign(new Error("Duplicate day"), { code: "23505" });
+        }
+        if (shift.id) shifts = shifts.map((s) => (s.id === shift.id ? shift : s));
+        else shifts.push({ ...shift, id: `demo-${Date.now()}` });
+        write(shifts);
+      },
+      async remove(id) {
+        write(read().filter((s) => s.id !== id));
+      },
     };
   }
 
-  // ---------- Estado ----------
-  var store = null, weeks = [], editingId = null, client = null;
-  var cfg = window.APP_CONFIG || {};
-  var configured = !!(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && window.supabase);
-  if (configured) {
-    client = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+  // ---------- State ----------
+
+  const config = window.APP_CONFIG || {};
+  const isConfigured = Boolean(config.SUPABASE_URL && config.SUPABASE_ANON_KEY && window.supabase);
+  const client = isConfigured ? window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_ANON_KEY) : null;
+
+  const state = {
+    store: null,
+    shifts: [],
+    shiftsByDate: new Map(),
+    openWeekStart: null,
+    openDate: null,
+  };
+
+  // ---------- Quokka coach ----------
+
+  let lastMessageIndex = -1;
+  let messageTimer = null;
+
+  function pickMessage() {
+    let index;
+    do { index = Math.floor(Math.random() * MESSAGES.length); }
+    while (index === lastMessageIndex && MESSAGES.length > 1);
+    lastMessageIndex = index;
+    return MESSAGES[index];
   }
 
-  // ---------- Quokka ----------
-  var FRASES = window.FRASES || [];
-  var lastIdx = -1, timer = null;
-  function pick() { var i; do { i = Math.floor(Math.random() * FRASES.length); } while (i === lastIdx && FRASES.length > 1); lastIdx = i; return FRASES[i]; }
-  function nextFrase() {
-    if (!FRASES.length) return;
-    var el = $("cheer"), text = pick();
-    var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) { el.textContent = text; return; }
-    el.classList.add("fade");
-    setTimeout(function () { el.textContent = text; el.classList.remove("fade"); }, 350);
+  function showNextMessage() {
+    if (!MESSAGES.length) return;
+    const el = $("coach-message");
+    const text = pickMessage();
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion) { el.textContent = text; return; }
+    el.classList.add("is-fading");
+    setTimeout(() => { el.textContent = text; el.classList.remove("is-fading"); }, 350);
   }
-  function restartTimer() { clearInterval(timer); timer = setInterval(nextFrase, 15000); }
-  function manualFrase() { nextFrase(); restartTimer(); }
-  if (FRASES.length) $("cheer").textContent = pick();
-  restartTimer();
-  $("bubble").addEventListener("click", manualFrase);
-  $("quokka").addEventListener("click", manualFrase);
+
+  function restartMessageTimer() {
+    clearInterval(messageTimer);
+    messageTimer = setInterval(showNextMessage, MESSAGE_INTERVAL_MS);
+  }
+
+  function onCoachClick() { showNextMessage(); restartMessageTimer(); }
 
   function progressNote(total) {
-    var left = Math.max(0, TARGET - total), pct = total / TARGET;
-    if (total === 0) return "Registra tu primera semana para empezar a contar.";
-    if (pct >= 1) return "¡Lo lograste! 88 días. Qué orgullo.";
-    if (left <= 7) return "Te quedan solo " + left + " días. Una semana más y listo.";
-    if (pct < 0.25) return "Buen comienzo: " + total + " días. Cada semana suma.";
-    if (pct < 0.5) return "Vas a buen ritmo. Ya tienes " + Math.round(pct * 100) + "% hecho.";
-    if (pct < 0.75) return "Pasaste la mitad. Lo más difícil ya quedó atrás.";
-    return "Recta final: faltan " + left + " días. Tú puedes.";
+    const left = Math.max(0, RULES.targetDays - total);
+    const share = total / RULES.targetDays;
+    if (total === 0) return t.note.empty;
+    if (share >= 1) return t.note.complete(RULES.targetDays);
+    if (left <= 7) return t.note.almost(left);
+    if (share < 0.25) return t.note.start(total);
+    if (share < 0.5) return t.note.steady(Math.round(share * 100));
+    if (share < 0.75) return t.note.halfway;
+    return t.note.final(left);
   }
 
-  // ---------- Vistas ----------
-  function showAuth() {
-    store = null; weeks = [];
-    $("appView").hidden = true; $("account").hidden = true; $("note").hidden = true;
-    $("authView").hidden = false;
-    $("setupBanner").hidden = configured;
-    $("loginForm").hidden = !configured;
-    document.querySelector(".divider").hidden = !configured;
+  // ---------- Views ----------
+
+  function showAuthView() {
+    state.store = null;
+    setShifts([]);
+    $("tracker-view").hidden = true;
+    $("account").hidden = true;
+    $("coach-note").hidden = true;
+    $("auth-view").hidden = false;
+    $("setup-banner").hidden = isConfigured;
+    $("sign-in-form").hidden = !isConfigured;
+    $("auth-divider").hidden = !isConfigured;
   }
 
-  async function showApp(newStore, label) {
-    store = newStore;
-    $("authView").hidden = true; $("appView").hidden = false; $("note").hidden = false;
-    $("account").hidden = false; $("who").textContent = label;
-    resetForm();
-    await refresh();
+  async function showTrackerView(store, accountLabel) {
+    state.store = store;
+    $("auth-view").hidden = true;
+    $("tracker-view").hidden = false;
+    $("coach-note").hidden = false;
+    $("account").hidden = false;
+    $("account-label").textContent = accountLabel;
+    await reloadShifts();
   }
 
-  async function refresh() {
-    try { weeks = await store.list(); render(); }
-    catch (e) { $("list").textContent = ""; showMsg("No se pudieron cargar tus semanas. Revisa tu conexión y recarga la página."); }
+  function setShifts(shifts) {
+    state.shifts = shifts;
+    state.shiftsByDate = new Map(shifts.map((s) => [s.workDate, s]));
   }
+
+  async function reloadShifts() {
+    try {
+      setShifts(await state.store.list());
+      showTrackerMessage("");
+    } catch {
+      showTrackerMessage(t.errors.load);
+    }
+    render();
+  }
+
+  function showTrackerMessage(text) { $("tracker-message").textContent = text; }
+
+  // ---------- Progress and week list ----------
 
   function render() {
-    var total = 0, hours = 0;
-    weeks.forEach(function (w) { total += credit(w.hours, w.days_worked); hours += w.hours; });
-    var shown = Math.min(total, TARGET), left = Math.max(0, TARGET - total);
-    var wk = Math.floor(left / 7), rd = left % 7;
-    $("total").textContent = total;
-    $("left").textContent = left;
-    $("weeksLeft").textContent = rd ? wk + " + " + rd : String(wk);
-    $("weeksLbl").textContent = rd ? "semanas completas + días" : "semanas completas";
-    $("hours").textContent = num(hours);
-    $("fill").style.width = (shown / TARGET * 100) + "%";
-    $("bar").setAttribute("aria-valuenow", shown);
-    $("done").hidden = total < TARGET;
-    $("note").textContent = progressNote(total);
+    const progress = core.summarizeProgress(state.shifts);
+    const shown = Math.min(progress.creditedDays, RULES.targetDays);
 
-    var list = $("list"); list.textContent = "";
+    $("total-days").textContent = progress.creditedDays;
+    $("days-left").textContent = progress.daysLeft;
+    $("weeks-left").textContent = progress.extraDaysLeft
+      ? `${progress.fullWeeksLeft} + ${progress.extraDaysLeft}`
+      : String(progress.fullWeeksLeft);
+    $("weeks-left-label").textContent = progress.extraDaysLeft ? t.progress.weeksAndDays : t.progress.weeksOnly;
+    $("paid-hours").textContent = formatNumber(progress.paidHours);
+    $("progress-fill").style.width = `${(shown / RULES.targetDays) * 100}%`;
+    $("progress-bar").setAttribute("aria-valuenow", shown);
+    $("complete-banner").hidden = !progress.isComplete;
+    $("coach-note").textContent = progressNote(progress.creditedDays);
+
+    renderWeekList(progress.weeks);
+    if (state.openWeekStart) renderWeekDialog();
+  }
+
+  function renderWeekList(weeks) {
+    const list = $("week-list");
+    list.textContent = "";
+
     if (!weeks.length) {
-      var e = document.createElement("div"); e.className = "empty";
-      e.textContent = "Aún no hay semanas. Agrega la primera con el formulario de arriba.";
-      list.appendChild(e); return;
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = t.weekList.empty;
+      list.appendChild(empty);
+      return;
     }
-    weeks.forEach(function (w) {
-      var c = credit(w.hours, w.days_worked), full = w.hours >= THRESHOLD;
-      var el = document.createElement("article"); el.className = "week card";
-      var when = document.createElement("div"); when.className = "when tnum"; when.textContent = range(w.week_start);
-      var meta = document.createElement("div"); meta.className = "meta tnum";
-      meta.textContent = num(w.hours) + " h · " + w.days_worked + (w.days_worked == 1 ? " día" : " días") + (w.note ? " · " + w.note : "");
-      if (!full) meta.textContent += " · faltaron " + num(THRESHOLD - w.hours) + " h para semana completa";
-      var chip = document.createElement("div"); chip.className = "chip";
-      var pill = document.createElement("span"); pill.className = "pill " + (full ? "full" : "part"); pill.textContent = full ? "Semana completa" : "Parcial";
-      var b = document.createElement("b"); b.className = "tnum"; b.textContent = "+" + c;
-      chip.appendChild(pill); chip.appendChild(b);
-      var tools = document.createElement("div"); tools.className = "tools";
-      var ed = document.createElement("button"); ed.type = "button"; ed.className = "link"; ed.textContent = "Editar";
-      ed.addEventListener("click", function () { startEdit(w); });
-      var del = document.createElement("button"); del.type = "button"; del.className = "link"; del.textContent = "Borrar";
-      del.addEventListener("click", function () {
-        if (del.dataset.confirm) { removeWeek(w.id); return; }
-        del.dataset.confirm = "1"; del.textContent = "Toca otra vez para borrar";
-        setTimeout(function () { delete del.dataset.confirm; del.textContent = "Borrar"; }, 4000);
-      });
-      tools.appendChild(ed); tools.appendChild(del);
-      el.appendChild(when); el.appendChild(chip); el.appendChild(meta); el.appendChild(tools);
-      list.appendChild(el);
+
+    for (const week of weeks) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "week-card card";
+      card.setAttribute("aria-label", t.weekList.open(formatWeekRange(week.weekStart)));
+
+      const range = el("span", "week-card__range tabular", formatWeekRange(week.weekStart));
+      let metaText = `${t.hours(formatNumber(week.paidHours))} · ${t.daysCount(week.daysWorked)}`;
+      if (!week.isFullWeek) metaText += ` · ${t.weekList.shortBy(formatNumber(week.hoursShortOfFullWeek))}`;
+      const meta = el("span", "week-card__meta tabular", metaText);
+
+      const credit = el("span", "week-card__credit");
+      credit.appendChild(el("span", `pill ${week.isFullWeek ? "pill--full" : "pill--partial"}`,
+        week.isFullWeek ? t.weekList.full : t.weekList.partial));
+      credit.appendChild(el("b", "tabular", `+${week.creditedDays}`));
+
+      card.append(range, credit, meta);
+      card.addEventListener("click", () => openWeekDialog(week.weekStart));
+      list.appendChild(card);
+    }
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // ---------- Week dialog ----------
+
+  const dialog = $("week-dialog");
+
+  function openWeekDialog(weekStart) {
+    state.openWeekStart = weekStart;
+    state.openDate = null;
+    renderWeekDialog();
+    if (!dialog.open) {
+      try { dialog.showModal(); } catch { dialog.setAttribute("open", ""); }
+    }
+  }
+
+  function closeWeekDialog() {
+    state.openWeekStart = null;
+    state.openDate = null;
+    if (dialog.open) {
+      try { dialog.close(); } catch { dialog.removeAttribute("open"); }
+    }
+  }
+
+  function shiftsOfOpenWeek() {
+    const result = [];
+    for (let i = 0; i < 7; i++) {
+      const shift = state.shiftsByDate.get(core.addDays(state.openWeekStart, i));
+      if (shift) result.push(shift);
+    }
+    return result;
+  }
+
+  function renderWeekDialog() {
+    const shifts = shiftsOfOpenWeek();
+    const week = core.summarizeWeek(shifts);
+
+    $("week-dialog-title").textContent = t.weekDialog.title(formatWeekRange(state.openWeekStart));
+    $("week-dialog-summary").textContent = shifts.length
+      ? t.weekDialog.summary(formatNumber(week.paidHours), t.daysCount(week.daysWorked),
+          t.daysCount(week.creditedDays), week.isFullWeek)
+      : t.weekDialog.noShifts;
+
+    const list = $("day-list");
+    list.textContent = "";
+    for (let i = 0; i < 7; i++) list.appendChild(renderDayRow(core.addDays(state.openWeekStart, i), i));
+  }
+
+  function renderDayRow(date, weekdayIndex) {
+    const shift = state.shiftsByDate.get(date);
+    const isOpen = state.openDate === date;
+
+    const item = el("li", `day${isOpen ? " is-open" : ""}${shift ? "" : " day--empty"}`);
+    const toggle = el("button", "day__toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(isOpen));
+
+    const name = el("span", "day__name", `${t.weekdays[weekdayIndex]} ${core.parseISODate(date).getDate()}`);
+    const times = el("span", "day__times tabular", shift
+      ? `${shift.startTime} – ${shift.endTime} · ${shift.breakMinutes ? t.shift.withBreak : t.shift.noBreak}`
+      : t.shift.none);
+    const hours = el("b", "day__hours tabular", shift ? t.hours(formatNumber(core.paidMinutes(shift) / 60)) : "—");
+    toggle.append(name, times, hours);
+
+    toggle.addEventListener("click", () => {
+      state.openDate = isOpen ? null : date;
+      renderWeekDialog();
+      if (state.openDate) $("shift-start")?.focus();
     });
+
+    item.appendChild(toggle);
+    if (isOpen) item.appendChild(renderShiftEditor(date, shift));
+    return item;
   }
 
-  // ---------- Formulario de semana ----------
-  function showMsg(text, ok) { var m = $("msg"); m.textContent = text || ""; m.classList.toggle("ok", !!ok); }
-
-  function updatePreview() {
-    var h = parseFloat($("wHours").value), d = parseInt($("wDays").value, 10), p = $("preview");
-    if (isNaN(h) || isNaN(d)) { p.textContent = "Ingresa horas y días para ver cuánto cuenta."; return; }
-    p.textContent = "";
-    var s = document.createElement("strong"); s.textContent = credit(h, d) + " días";
-    p.appendChild(document.createTextNode("Esta semana cuenta ")); p.appendChild(s);
-    p.appendChild(document.createTextNode(h >= THRESHOLD ? " (llegaste a " + THRESHOLD + " h)." : " (menos de " + THRESHOLD + " h: solo los días trabajados)."));
+  /** Last saved times, so a repeated roster is one tap. */
+  function defaultShift() {
+    const latest = [...state.shifts].sort((a, b) => (a.workDate < b.workDate ? 1 : -1))[0];
+    return latest
+      ? { startTime: latest.startTime, endTime: latest.endTime, breakMinutes: latest.breakMinutes }
+      : { startTime: "07:00", endTime: "15:30", breakMinutes: RULES.defaultBreakMinutes };
   }
 
-  function resetForm() {
-    editingId = null; $("weekForm").reset(); $("wDays").value = 5; $("wStart").value = iso(mondayOf(new Date()));
-    $("formTitle").textContent = "Registrar una semana"; $("save").textContent = "Guardar semana";
-    $("cancel").hidden = true; updatePreview();
+  function renderShiftEditor(date, existing) {
+    const initial = existing || defaultShift();
+    let breakTouched = Boolean(existing);
+
+    const editor = el("div", "shift-editor");
+    editor.innerHTML = `
+      <div class="field-row">
+        <label for="shift-start"><span data-text="start"></span><input id="shift-start" type="time" step="300" required></label>
+        <label for="shift-end"><span data-text="end"></span><input id="shift-end" type="time" step="300" required></label>
+      </div>
+      <label class="checkbox" for="shift-break"><input id="shift-break" type="checkbox"> <span data-text="breakLabel"></span></label>
+      <p class="shift-editor__calc tabular" id="shift-calc"></p>
+      <div class="actions">
+        <button class="btn-primary" type="button" id="shift-save" data-text="save"></button>
+        <button class="btn-secondary" type="button" id="shift-delete" data-text="delete"></button>
+      </div>
+      <div class="form-message" id="shift-message" role="status"></div>`;
+    editor.querySelectorAll("[data-text]").forEach((node) => { node.textContent = t.shift[node.dataset.text]; });
+
+    const startInput = editor.querySelector("#shift-start");
+    const endInput = editor.querySelector("#shift-end");
+    const breakInput = editor.querySelector("#shift-break");
+    const calc = editor.querySelector("#shift-calc");
+    const message = editor.querySelector("#shift-message");
+    const saveButton = editor.querySelector("#shift-save");
+    const deleteButton = editor.querySelector("#shift-delete");
+
+    startInput.value = initial.startTime;
+    endInput.value = initial.endTime;
+    breakInput.checked = initial.breakMinutes > 0;
+    deleteButton.hidden = !existing;
+
+    const currentShift = () => ({
+      id: existing?.id,
+      workDate: date,
+      startTime: startInput.value,
+      endTime: endInput.value,
+      breakMinutes: breakInput.checked ? RULES.defaultBreakMinutes : 0,
+    });
+
+    function updateCalculation() {
+      if (!startInput.value || !endInput.value) { calc.textContent = t.shift.enterTimes; return; }
+      const shift = currentShift();
+      calc.textContent = t.shift.calc(
+        formatDuration(core.shiftMinutes(shift.startTime, shift.endTime)),
+        shift.breakMinutes > 0,
+        formatDuration(core.paidMinutes(shift)),
+        core.endsNextDay(shift.startTime, shift.endTime),
+      );
+    }
+
+    function onTimeChange() {
+      if (!breakTouched && startInput.value && endInput.value) {
+        breakInput.checked = core.suggestBreak(startInput.value, endInput.value);
+      }
+      updateCalculation();
+    }
+
+    startInput.addEventListener("input", onTimeChange);
+    endInput.addEventListener("input", onTimeChange);
+    breakInput.addEventListener("change", () => { breakTouched = true; updateCalculation(); });
+    updateCalculation();
+
+    saveButton.addEventListener("click", async () => {
+      message.textContent = "";
+      const shift = currentShift();
+      if (!shift.startTime || !shift.endTime) { message.textContent = t.shift.enterTimes; return; }
+      if (core.shiftMinutes(shift.startTime, shift.endTime) > RULES.maxShiftMinutes) { message.textContent = t.shift.tooLong; return; }
+      saveButton.disabled = true;
+      try {
+        await state.store.save(shift);
+        state.openDate = null;
+        await reloadShifts();
+      } catch (error) {
+        message.textContent = error?.code === "23505" ? t.errors.duplicate : t.errors.save;
+        saveButton.disabled = false;
+      }
+    });
+
+    deleteButton.addEventListener("click", async () => {
+      if (!deleteButton.dataset.confirm) {
+        deleteButton.dataset.confirm = "1";
+        deleteButton.textContent = t.shift.confirmDelete;
+        setTimeout(() => { delete deleteButton.dataset.confirm; deleteButton.textContent = t.shift.delete; }, 4000);
+        return;
+      }
+      try {
+        await state.store.remove(existing.id);
+        state.openDate = null;
+        await reloadShifts();
+      } catch {
+        message.textContent = t.errors.remove;
+      }
+    });
+
+    return editor;
   }
 
-  function startEdit(w) {
-    editingId = w.id; $("wStart").value = w.week_start; $("wHours").value = w.hours; $("wDays").value = w.days_worked; $("wNote").value = w.note || "";
-    $("formTitle").textContent = "Editar semana"; $("save").textContent = "Guardar cambios"; $("cancel").hidden = false;
-    updatePreview(); $("weekForm").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  // ---------- Event wiring ----------
 
-  async function removeWeek(id) {
-    try { await store.remove(id); await refresh(); }
-    catch (e) { showMsg("No se pudo borrar. Intenta de nuevo."); }
-  }
+  $("speech-bubble").addEventListener("click", onCoachClick);
+  $("coach-avatar").addEventListener("click", onCoachClick);
+  $("week-dialog-close").addEventListener("click", closeWeekDialog);
+  dialog.addEventListener("close", () => { state.openWeekStart = null; state.openDate = null; });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) closeWeekDialog(); });
 
-  $("wHours").addEventListener("input", updatePreview);
-  $("wDays").addEventListener("input", updatePreview);
-  $("cancel").addEventListener("click", function () { resetForm(); showMsg(""); });
-
-  $("weekForm").addEventListener("submit", async function (ev) {
-    ev.preventDefault(); showMsg("");
-    var start = $("wStart").value, h = parseFloat($("wHours").value), d = parseInt($("wDays").value, 10);
-    if (!start || isNaN(h) || isNaN(d)) { showMsg("Completa la fecha, las horas y los días."); return; }
-    if (h < 0 || h > 100 || d < 0 || d > 7) { showMsg("Revisa los valores: horas entre 0 y 100, días entre 0 y 7."); return; }
-    start = iso(mondayOf(parseDate(start)));
-    var w = { id: editingId, week_start: start, hours: h, days_worked: d, note: $("wNote").value.trim() };
-    $("save").disabled = true;
-    try {
-      await store.save(w);
-      resetForm(); showMsg("Semana guardada.", true);
-      await refresh();
-    } catch (e) {
-      if (e && e.code === "23505") showMsg("Ya tienes registrada la semana del " + range(start) + ". Edítala en la lista.");
-      else showMsg("No se pudo guardar. Revisa tu conexión e intenta de nuevo.");
-    } finally { $("save").disabled = false; }
+  $("open-this-week").addEventListener("click", () => openWeekDialog(core.toISODate(core.mondayOf(new Date()))));
+  $("open-last-week").addEventListener("click", () => {
+    const monday = core.mondayOf(new Date());
+    monday.setDate(monday.getDate() - 7);
+    openWeekDialog(core.toISODate(monday));
+  });
+  $("week-picker").addEventListener("change", (event) => {
+    const value = event.target.value;
+    if (value) { openWeekDialog(core.weekStartOf(value)); event.target.value = ""; }
   });
 
-  // ---------- Acceso ----------
-  $("loginForm").addEventListener("submit", async function (ev) {
-    ev.preventDefault();
-    var m = $("loginMsg"), email = $("email").value.trim();
-    m.classList.remove("ok"); m.textContent = "";
+  $("sign-in-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = $("sign-in-message");
+    const email = $("email").value.trim();
+    message.classList.remove("is-success");
+    message.textContent = "";
     if (!client) return;
-    $("loginBtn").disabled = true;
+
+    $("sign-in-button").disabled = true;
     try {
-      var r = await client.auth.signInWithOtp({ email: email, options: { emailRedirectTo: location.origin + location.pathname } });
-      if (r.error) throw r.error;
-      m.classList.add("ok");
-      m.textContent = "Listo. Te enviamos un enlace a " + email + ". Ábrelo en este mismo dispositivo para entrar.";
-    } catch (e) {
-      m.textContent = e && e.status === 429 ? "Pediste muchos enlaces seguidos. Espera un minuto e intenta de nuevo." : "No se pudo enviar el enlace. Revisa el email e intenta de nuevo.";
-    } finally { $("loginBtn").disabled = false; }
+      const { error } = await client.auth.signInWithOtp({
+        email,
+        options: { emailRedirectTo: location.origin + location.pathname },
+      });
+      if (error) throw error;
+      message.classList.add("is-success");
+      message.textContent = t.auth.sent(email);
+    } catch (error) {
+      message.textContent = error?.status === 429 ? t.auth.rateLimited : t.auth.failed;
+    } finally {
+      $("sign-in-button").disabled = false;
+    }
   });
 
-  $("demoBtn").addEventListener("click", function () { showApp(LocalStore(), "Modo demo"); });
+  $("demo-button").addEventListener("click", () => showTrackerView(createLocalStore(), t.auth.demoLabel));
 
-  $("logout").addEventListener("click", async function () {
-    if (store && store.kind === "supabase") { await client.auth.signOut(); }
-    showAuth();
+  $("sign-out").addEventListener("click", async () => {
+    if (state.store?.kind === "supabase") await client.auth.signOut();
+    showAuthView();
   });
 
-  // ---------- Inicio ----------
-  if (!configured) { showAuth(); return; }
+  // ---------- Start ----------
 
-  var current; // undefined hasta el primer evento, para que también se muestre el acceso sin sesión
-  client.auth.onAuthStateChange(function (_event, session) {
-    var uid = session && session.user ? session.user.id : null;
-    if (uid === current) return;
-    current = uid;
-    if (uid) {
-      if (location.hash.indexOf("access_token") !== -1) history.replaceState(null, "", location.pathname);
-      showApp(SupabaseStore(client), session.user.email || "");
-    } else if (!store || store.kind === "supabase") {
-      showAuth();
+  if (MESSAGES.length) $("coach-message").textContent = pickMessage();
+  restartMessageTimer();
+
+  if (!isConfigured) {
+    showAuthView();
+    return;
+  }
+
+  let currentUserId; // undefined until the first auth event, so the sign-in view also shows with no session
+  client.auth.onAuthStateChange((_event, session) => {
+    const userId = session?.user?.id ?? null;
+    if (userId === currentUserId) return;
+    currentUserId = userId;
+
+    if (userId) {
+      if (location.hash.includes("access_token")) history.replaceState(null, "", location.pathname);
+      showTrackerView(createSupabaseStore(client), session.user.email || "");
+    } else if (!state.store || state.store.kind === "supabase") {
+      showAuthView();
     }
   });
 })();
