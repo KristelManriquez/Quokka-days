@@ -1,5 +1,5 @@
-// Frases de ánimo que el quokka va rotando.
-window.FRASES = [
+/** Motivational messages the quokka rotates through (Spanish). */
+window.MESSAGES = [
   "Cruzaste un océano para estar aquí. Unas semanas de campo no te van a detener.",
   "Cada día que cuentas hoy es un año más de oportunidades mañana.",
   "Extrañar tu casa es normal. Seguir adelante igual es valentía.",

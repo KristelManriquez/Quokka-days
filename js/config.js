@@ -1,9 +1,11 @@
-// Configuración de Supabase.
-// Copia estos dos valores desde Supabase → Project Settings → API.
-// La "anon public key" está pensada para ir en el navegador: la seguridad la dan
-// las políticas Row Level Security de supabase/schema.sql.
-// Si los dejas vacíos, la app funciona en "modo demo" guardando los datos solo en este navegador.
+/**
+ * Supabase settings. Copy both values from Supabase → Project Settings → API.
+ *
+ * The anon key is designed to be public: data is protected by the Row Level
+ * Security policies in supabase/schema.sql.
+ * Leave them empty to run the app in demo mode (data stays in this browser).
+ */
 window.APP_CONFIG = {
   SUPABASE_URL: "",
-  SUPABASE_ANON_KEY: ""
+  SUPABASE_ANON_KEY: "",
 };
